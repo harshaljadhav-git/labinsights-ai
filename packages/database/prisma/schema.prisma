@@ -1,0 +1,217 @@
+// packages/database/prisma/schema.prisma
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ── Enums ────────────────────────────────────────────────────────────────────
+
+enum Role {
+  PATIENT
+  DOCTOR
+  LAB_ADMIN
+  SUPER_ADMIN
+}
+
+enum ReportStatus {
+  PENDING
+  PROCESSING
+  ANALYZED
+  COMPLETED
+  FAILED
+}
+
+enum TestCategory {
+  BLOOD_COUNT
+  METABOLIC_PANEL
+  LIPID_PANEL
+  THYROID_PANEL
+  LIVER_FUNCTION
+  KIDNEY_FUNCTION
+  VITAMINS_MINERALS
+  HORMONES
+  URINE_ANALYSIS
+  DIABETES
+  OTHER
+}
+
+// ── User & Auth Models ───────────────────────────────────────────────────────
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  passwordHash  String?
+  name          String
+  phone         String?
+  dateOfBirth   DateTime?
+  gender        String?
+  role          Role      @default(PATIENT)
+  emailVerified DateTime?
+  image         String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  accounts      Account[]
+  sessions      Session[]
+  reports       Report[]
+  notifications Notification[]
+  profile       PatientProfile?
+  assignedDoctor DoctorPatient[] @relation("PatientRelation")
+
+  @@index([email])
+  @@index([role])
+}
+
+model PatientProfile {
+  id                 String   @id @default(cuid())
+  userId             String   @unique
+  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  bloodGroup         String?
+  allergies          String[]
+  chronicConditions  String[]
+  currentMedications String[]
+  height             Float?
+  weight             Float?
+  updatedAt          DateTime @updatedAt
+}
+
+// ── Report Models ────────────────────────────────────────────────────────────
+
+model Report {
+  id              String       @id @default(cuid())
+  userId          String
+  user            User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title           String
+  labName         String?
+  reportDate      DateTime?
+  uploadedAt      DateTime     @default(now())
+  status          ReportStatus @default(PENDING)
+  category        TestCategory @default(OTHER)
+
+  // File storage
+  gcsUri          String
+  gcsSignedUrl    String?
+  fileSize        Int
+  mimeType        String
+
+  // Processing metadata
+  ocrJobId        String?
+  aiJobId         String?
+  processingError String?
+
+  parameters      ReportParameter[]
+  insights        AIInsight[]
+
+  @@index([userId])
+  @@index([status])
+  @@index([category])
+  @@index([uploadedAt])
+}
+
+model ReportParameter {
+  id            String       @id @default(cuid())
+  reportId      String
+  report        Report       @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  parameterName String
+  value         Float
+  unit          String
+  referenceMin  Float?
+  referenceMax  Float?
+  isAbnormal    Boolean      @default(false)
+  status        String       // LOW | NORMAL | HIGH | CRITICAL
+  category      TestCategory
+  rawText       String?
+
+  @@index([reportId])
+  @@index([parameterName])
+}
+
+model AIInsight {
+  id                    String   @id @default(cuid())
+  reportId              String
+  report                Report   @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  parameterName         String
+  severity              String   // INFO | WARNING | CRITICAL
+  summary               String
+  explanation           String   @db.Text
+  dietarySuggestions    Json
+  lifestyleSuggestions  Json
+  supplementSuggestions Json
+  warningFlags          Json
+  doctorNotes           String?  @db.Text
+  sources               Json
+  generatedAt           DateTime @default(now())
+
+  @@index([reportId])
+}
+
+// ── Notifications ────────────────────────────────────────────────────────────
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String
+  message   String
+  type      String   // REPORT_READY | INSIGHT_READY | REMINDER | ALERT
+  read      Boolean  @default(false)
+  link      String?
+  createdAt DateTime @default(now())
+
+  @@index([userId, read])
+  @@index([createdAt])
+}
+
+// ── Doctor-Patient Relationship ──────────────────────────────────────────────
+
+model DoctorPatient {
+  id         String   @id @default(cuid())
+  doctorId   String
+  patientId  String
+  patient    User     @relation("PatientRelation", fields: [patientId], references: [id])
+  assignedAt DateTime @default(now())
+
+  @@unique([doctorId, patientId])
+}
+
+// ── NextAuth Required Models ─────────────────────────────────────────────────
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  user              User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
